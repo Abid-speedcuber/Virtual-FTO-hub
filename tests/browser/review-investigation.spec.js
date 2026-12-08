@@ -13,7 +13,7 @@ function replay(username) {
   r.event('turn', { id: 1, move: { ...U, dir: -1 } });
   return { ...r.finish(now, true), usedPause: false, solver: { username } };
 }
-async function setup(page, { legacyNotifications = false } = {}) {
+async function setup(page, { legacyNotifications = false, admin = true, backend = null } = {}) {
   const user = {
       id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
       email: 'admin@example.invalid',
@@ -63,9 +63,10 @@ async function setup(page, { legacyNotifications = false } = {}) {
     const name = new URL(route.request().url()).pathname.split('/').at(-1),
       args = route.request().postDataJSON();
     calls.push({ name, args });
+    if (backend && !backend.available) return route.abort('failed');
     let data = null;
     if (name === 'user') data = user;
-    if (name === 'my_profile') data = { id: user.id, username: 'Owner', admin: true };
+    if (name === 'my_profile') data = { id: user.id, username: 'Owner', admin };
     if (name === 'my_leaderboard_results') data = { candidates: [], ineligible: [] };
     if (name === 'leaderboard' || name === 'leaderboard_profiles') data = [];
     if (name === 'my_submission_notifications') {
@@ -192,6 +193,11 @@ test('admin writes hold/rejection explanations and can complete a held investiga
   page,
 }) => {
   const calls = await setup(page);
+  await expect(page.locator('.avatar-review-count')).toHaveText('2');
+  await expect(page.locator('.avatar-review-count')).toHaveAttribute(
+    'aria-label',
+    '2 pending reviews',
+  );
   await page.locator('#ft-account-trigger').click();
   await page.getByRole('menuitem', { name: 'Review solves', exact: true }).click();
   await expect(page.locator('#solve-review-panel [data-check]')).toHaveAttribute(
@@ -207,6 +213,7 @@ test('admin writes hold/rejection explanations and can complete a held investiga
   await page.locator('#solve-review-panel [data-note]').fill(message);
   await page.locator('#solve-review-panel [data-hold]').click();
   await expect(page.locator('#solve-review-panel [data-count]')).toContainText('1 on hold');
+  await expect(page.locator('.avatar-review-count')).toHaveText('1');
   await page.getByRole('button', { name: 'On hold', exact: true }).click();
   await expect(page.locator('#solve-review-panel [data-investigation]')).toContainText(message);
   await expect(page.locator('.review-hold-badge')).toHaveText('On hold');
@@ -223,6 +230,7 @@ test('admin writes hold/rejection explanations and can complete a held investiga
   await page.locator('#solve-review-panel [data-note]').fill(reason);
   await page.locator('#solve-review-panel [data-reject]').click();
   await expect(page.locator('#solve-review-panel [data-count]')).toHaveText('0 pending');
+  await expect(page.locator('.avatar-review-count')).toHaveCount(0);
   expect(calls.find((c) => c.name === 'hold_submission').args.note).toBe(message);
   expect(calls.filter((c) => c.name === 'review_submission').at(-1).args.note).toBe(reason);
   await page.locator('#solve-review-panel [data-close]').click();
@@ -252,4 +260,36 @@ test('notification wording works with the older hosted backend during local hand
   expect(
     calls.some((c) => c.name === 'my_submission_notifications' && !c.args.include_investigations),
   ).toBe(true);
+});
+
+test('non-admin accounts do not fetch or display admin review counts', async ({ page }) => {
+  const calls = await setup(page, { admin: false });
+  await expect(page.locator('.avatar-review-count')).toHaveCount(0);
+  expect(calls.some((call) => call.name === 'review_queue_page')).toBe(false);
+});
+
+test('backend outage recovers the indicator without an online event or page reload', async ({
+  page,
+}) => {
+  const backend = { available: true };
+  await setup(page, { backend });
+  await expect(page.locator('#ft-account-trigger')).toHaveAttribute('data-connection', 'online');
+  await page.evaluate(() => {
+    window.connectionRecoveryMarker = 'same page';
+  });
+  backend.available = false;
+  await page.evaluate(async () => {
+    const { networkRPC } = await import('/src/network.js');
+    await networkRPC('leaderboard', { kind: 'single' }).catch(() => {});
+  });
+  await expect(page.locator('#ft-account-trigger')).toHaveAttribute('data-connection', 'offline');
+  expect(await page.evaluate(() => navigator.onLine)).toBe(true);
+  // Browser online hints cannot confirm that the backend is reachable.
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(page.locator('#ft-account-trigger')).toHaveAttribute('data-connection', 'offline');
+  backend.available = true;
+  await expect(page.locator('#ft-account-trigger')).toHaveAttribute('data-connection', 'online', {
+    timeout: 10000,
+  });
+  expect(await page.evaluate(() => window.connectionRecoveryMarker)).toBe('same page');
 });

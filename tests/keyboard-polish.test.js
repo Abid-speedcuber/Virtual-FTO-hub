@@ -253,12 +253,13 @@ test('pressing a second modifier selects its own hold instead of repeating the f
     return engine.keyDown(code, { now: 0, size: 4 });
   };
   assert.equal(down('ShiftLeft', true, false).action.type, 'hold-slice');
-  assert.equal(down('AltLeft', true, true).action.type, 'hold-reverse');
-  const action = down('KeyF', true, true).action;
+  assert.equal(down('AltLeft', true, true).handled, false);
+  const result = down('KeyF', true, true);
+  const action = result.action;
   assert.deepEqual(
     {
-      depth: engine.resolve(action, { size: 4 }).depth,
-      dir: engine.resolve(action, { size: 4 }).dir,
+      depth: engine.resolve(action, { size: 4 }, result.binding).depth,
+      dir: engine.resolve(action, { size: 4 }, result.binding).dir,
     },
     { depth: 2, dir: 1 },
   );

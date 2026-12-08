@@ -527,7 +527,7 @@ test('finishing during a short disconnect waits for reconnection and uploads the
   await finish;
   assert.equal(s.calls.at(-1).args.replay.solveMs, 1000);
 });
-test('five-second disconnections invalidate the solve and break average continuity', async () => {
+test('15-second disconnections invalidate the solve and break average continuity', async () => {
   const s = graceSetup();
   s.network.arm(3);
   s.network.start();
@@ -535,7 +535,7 @@ test('five-second disconnections invalidate the solve and break average continui
   const sequence = s.network.sequence;
   s.setOnline(false);
   s.network.offline();
-  s.advance(5000);
+  s.advance(15000);
   assert.notEqual(s.network.sequence, sequence);
   s.setOnline(true);
   s.network.onlineAgain();
@@ -552,7 +552,7 @@ test('an outage that expires while a finished result is waiting never uploads it
   const finish = s.network.finish(replay);
   await Promise.resolve();
   await Promise.resolve();
-  s.advance(5000);
+  s.advance(15000);
   await finish;
   s.setOnline(true);
   s.network.onlineAgain();
@@ -600,7 +600,7 @@ test('an in-flight request settles at the grace deadline even if the transport n
   assert.ok(began);
   s.setOnline(false);
   s.network.offline();
-  s.advance(5000);
+  s.advance(15000);
   await s.network.finish(replay);
   assert.equal(s.calls.length, 1);
 });
@@ -731,4 +731,35 @@ test('signing out and back in between completed attempts breaks average continui
   s.network.start();
   await s.network.finish(replay);
   assert.notEqual(s.calls.findLast((c) => c.name === 'begin_attempt').args.session, session);
+});
+
+for (const duration of [5000, 10000, 14999])
+  test(`${duration}ms disconnect still preserves eligibility under the 15-second cutoff`, async () => {
+    const s = graceSetup();
+    s.network.arm(3);
+    s.network.start();
+    await s.network.queue;
+    const sequence = s.network.sequence;
+    s.setOnline(false);
+    s.network.offline();
+    s.advance(duration);
+    s.setOnline(true);
+    s.network.onlineAgain();
+    await s.network.finish(replay);
+    assert.equal(s.network.sequence, sequence);
+    assert.ok(s.calls.at(-1).args.replay);
+  });
+test('a start delayed by ten seconds keeps its full timing compensation', async () => {
+  const s = graceSetup();
+  s.network.arm(3);
+  s.setOnline(false);
+  s.network.offline();
+  s.network.start();
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+  s.advance(10000);
+  s.setOnline(true);
+  s.network.onlineAgain();
+  await s.network.finish(replay);
+  assert.equal(s.calls.find((call) => call.name === 'begin_attempt').args.start_delay_ms, 10000);
+  assert.ok(s.calls.at(-1).args.replay);
 });

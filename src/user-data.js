@@ -1,3 +1,4 @@
+import { decodeKeyboardStorage } from './keyboard-storage.js';
 import { validateAlbumEnvelope } from './recording-album.js';
 import { validateConfig } from './keyboard-engine.js';
 import { validateRecording } from './solve-recording.js';
@@ -106,7 +107,7 @@ export function validateUserData(data) {
       if (!['undo', 'redo'].includes(action.type) && !(action.type === 'move' && move(action.move)))
         throw Error('Invalid pending move');
   }
-  const keyboard = parsed['master-fto-keyboard-v2'];
+  const keyboard = decodeKeyboardStorage(parsed['master-fto-keyboard-v2']);
   if (keyboard) {
     if (!keyboard.profiles || typeof keyboard.profiles !== 'object')
       throw Error('Invalid keyboard profiles');

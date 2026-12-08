@@ -8,6 +8,10 @@ import {
 } from './keyboard-engine.js';
 export const SUFFIX_ACTIONS = ['depth', 'suffix-slice'];
 export const HOLD_ACTIONS = ['hold-slice', 'hold-wide', 'hold-reverse', 'hold-mode'];
+const pressOrder = (keys) =>
+  [...keys].sort(
+    (a, b) => Number(MODIFIERS.includes(modifierOf(b))) - Number(MODIFIERS.includes(modifierOf(a))),
+  );
 const available = (action, size) =>
   !(
     (action.type === 'depth' ||
@@ -54,7 +58,7 @@ export function keyRoleImpact(mode, code, size = 20, config) {
     const press = (engine, trigger) => {
       let result;
       for (const step of parseTrigger(trigger))
-        for (const token of step) result = engine.keyDown(token, { now: 1, size });
+        for (const token of pressOrder(step)) result = engine.keyDown(token, { now: 1, size });
       return result;
     };
     for (const binding of mode.bindings.filter(
@@ -67,8 +71,11 @@ export function keyRoleImpact(mode, code, size = 20, config) {
       const before = press(base, binding.trigger),
         after = press(modified, binding.trigger);
       if (after?.action?.type !== 'move') continue;
-      const changed = modified.resolve(after.action, context),
-        original = before?.action?.type === 'move' ? base.resolve(before.action, context) : null;
+      const changed = modified.resolve(after.action, context, after.binding),
+        original =
+          before?.action?.type === 'move'
+            ? base.resolve(before.action, context, before.binding)
+            : null;
       if (changed.valid && (!original?.valid || changed.label !== original.label))
         implicit.push({ ...binding, modifiedLabel: changed.label });
     }
@@ -90,7 +97,8 @@ export function changeKeyRole(mode, code, role, action, replacement, size = 20, 
       activeMode: mode.id,
     });
     let result;
-    for (const token of replacementKeys) result = engine.keyDown(token, { now: 1, size });
+    for (const token of pressOrder(replacementKeys))
+      result = engine.keyDown(token, { now: 1, size });
     if ((result?.binding && !result.unavailable) || result?.prefix)
       throw Error(
         'That replacement key or chord already has bindings. Choose an unassigned key or chord.',

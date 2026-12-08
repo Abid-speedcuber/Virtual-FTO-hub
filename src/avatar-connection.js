@@ -1,4 +1,4 @@
-// Device/backend connection indicator; no presence writes or polling.
+// Device/backend connection indicator; availability comes from the network layer.
 export function mountAvatarConnection(host, { online = () => navigator.onLine } = {}) {
   if (!host) return { setOnline: () => {} };
   let connected = online() ? null : false;

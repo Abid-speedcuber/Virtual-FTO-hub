@@ -246,8 +246,8 @@ for (const cause of ['manual', 'blur'])
       ),
     ).toBe(true);
   });
-for (const duration of [400, 5000])
-  test(`${duration}ms disconnection keeps the timer running and applies the five-second eligibility boundary`, async ({
+for (const duration of [400, 15000])
+  test(`${duration}ms disconnection keeps the timer running and applies the 15-second eligibility boundary`, async ({
     page,
     context,
   }) => {
@@ -274,7 +274,7 @@ for (const duration of [400, 5000])
     await page.waitForFunction(() => window.fto.snapshot().timer.status === 'finished');
     await expect.poll(() => calls.filter((c) => c.name === 'record_online_attempt').length).toBe(1);
     const sent = calls.find((c) => c.name === 'record_online_attempt').args.replay;
-    if (duration < 5000) {
+    if (duration < 15000) {
       expect(sent).not.toBeNull();
       expect(sent.usedPause).toBe(false);
     } else expect(sent).toBeNull();

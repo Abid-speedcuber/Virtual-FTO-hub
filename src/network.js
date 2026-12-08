@@ -1,5 +1,7 @@
+import { ConnectionRecovery } from './connection-recovery.js';
+import { mountAvatarReviews } from './avatar-reviews.js';
 import { mountAvatarConnection } from './avatar-connection.js';
-import { ConnectionGrace, isConnectionError } from './connection-grace.js';
+import { ConnectionGrace, isConnectionError, CONNECTION_GRACE_MS } from './connection-grace.js';
 import { mountSubmissionNotifications } from './submission-notifications.js';
 import { mountOnlineNotices } from './online-notices.js';
 // Network eligibility is separate from local PBs. Reloads/account/long offline gaps
@@ -36,7 +38,7 @@ export class OnlineAttempts {
         this.invalidate();
         for (const a of this.outstanding) if (!a.finished || a.interruptedAtFinish) a.valid = false;
         this.status(
-          'Connection lost for five seconds. This solve is ineligible and leaderboard averages will start a new sequence.',
+          'Connection lost for 15 seconds. This solve is ineligible and leaderboard averages will start a new sequence.',
         );
       },
     });
@@ -133,7 +135,7 @@ export class OnlineAttempts {
     this.connection.offline();
     if (!this.connection.expired)
       this.status(
-        'Connection interrupted · reconnect within five seconds. The timer is still running.',
+        'Connection interrupted · reconnect within 15 seconds. The timer is still running.',
       );
   }
   onlineAgain() {
@@ -147,10 +149,10 @@ export class OnlineAttempts {
       );
   }
   async request(fn, owner) {
-    if (!(await this.connection.wait())) throw Error('Connection lost for five seconds');
+    if (!(await this.connection.wait())) throw Error('Connection lost for 15 seconds');
     for (;;) {
       if (owner !== this.getProfile()?.id) throw Error('Account changed');
-      if (!this.connection.check()) throw Error('Connection lost for five seconds');
+      if (!this.connection.check()) throw Error('Connection lost for 15 seconds');
       try {
         const result = await this.connection.run(fn);
         this.connection.online();
@@ -161,7 +163,7 @@ export class OnlineAttempts {
         if (!this.connection.check()) throw error;
         await this.sleep(250);
         if (!this.online() && !(await this.connection.wait()))
-          throw Error('Connection lost for five seconds', { cause: error });
+          throw Error('Connection lost for 15 seconds', { cause: error });
       }
     }
   }
@@ -195,7 +197,7 @@ export class OnlineAttempts {
             {
               session,
               request_id: a.requestId,
-              start_delay_ms: Math.min(5000, Math.max(0, this.now() - a.startedAt)),
+              start_delay_ms: Math.min(CONNECTION_GRACE_MS, Math.max(0, this.now() - a.startedAt)),
             },
             { signal },
           ),
@@ -397,11 +399,15 @@ export class OnlineAttempts {
 }
 
 let account = null,
-  avatarConnection = null;
+  avatarConnection = null,
+  connectionRecovery = null;
 const sharedModule = (name) => new URL('./shared/' + name + '.js', document.baseURI).href;
 export const network = new OnlineAttempts({
   rpc: (...args) => backendRPC(...args),
-  onConnectionChange: (connected) => avatarConnection?.setOnline(connected),
+  onConnectionChange: (connected) => {
+    avatarConnection?.setOnline(connected);
+    connectionRecovery?.changed(connected);
+  },
   getProfile: () => account?.profile,
   status: (text) => {
     const host = document.getElementById('leaderboard-status');
@@ -426,6 +432,10 @@ export async function initNetwork() {
       onReview: () => document.dispatchEvent(new Event('ftoers-review')),
     });
     avatarConnection = mountAvatarConnection(document.getElementById('network-account'));
+    const reviewBadge = mountAvatarReviews(document.getElementById('network-account'), {
+      rpc: networkRPC,
+      getProfile: () => account.profile,
+    });
     const notifications = mountSubmissionNotifications({
       rpc: networkRPC,
       getProfile: () => account.profile,
@@ -435,6 +445,7 @@ export async function initNetwork() {
       network.accountChanged();
       network.loadCandidates();
       notifications.refresh();
+      reviewBadge.refresh();
       document.dispatchEvent(new Event('ftoers-identity-change'));
     });
     const { mountLeaderboard } = await import('./leaderboard.js');
@@ -445,21 +456,22 @@ export async function initNetwork() {
     });
     await account.ready;
     network.accountChanged();
-    await Promise.all([network.loadCandidates(), notifications.refresh()]);
+    await Promise.all([network.loadCandidates(), notifications.refresh(), reviewBadge.refresh()]);
     window.addEventListener('offline', () => network.offline());
-    const probe = async () => {
-      if (!account.configured || !navigator.onLine) return;
-      try {
-        await networkRPC('leaderboard', { kind: 'single' });
-      } catch {
-        /* The indicator stays gray until a backend response confirms availability. */
-      }
-    };
-    if (!account.profile) probe();
-    window.addEventListener('online', () => {
-      network.onlineAgain();
-      probe();
-    });
+    if (account.configured) {
+      connectionRecovery = new ConnectionRecovery({
+        probe: () => networkRPC('leaderboard', { kind: 'single' }),
+        connected: () => network.connection.connected,
+      });
+      connectionRecovery.check();
+      window.addEventListener('online', () => {
+        network.onlineAgain();
+        connectionRecovery.check();
+      });
+      window.addEventListener('focus', () => connectionRecovery.check());
+      document.addEventListener('visibilitychange', () => connectionRecovery.check());
+      window.addEventListener('pagehide', () => connectionRecovery.stop(), { once: true });
+    }
   } catch {
     console.warn('FTOers account controls are unavailable.');
   }

@@ -5023,6 +5023,21 @@ html.reviewing:not(.compact-ui) #solve-review-panel:has(> [data-body][hidden]) {
   position: relative;
   overflow: visible;
 }
+#network-account .avatar-review-count {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 4px;
+  border: 2px solid #14201d;
+  border-radius: 12px;
+  background: #d94a58;
+  color: #fff;
+  font: 700 10px/15px system-ui;
+  text-align: center;
+  pointer-events: none;
+}
 #network-account .avatar-connection-dot {
   position: absolute;
   right: -1px;

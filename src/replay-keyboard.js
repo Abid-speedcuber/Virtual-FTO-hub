@@ -116,10 +116,14 @@ export class ReplayKeyboard {
             size: this.data.size,
           });
           if (['move', 'rotate'].includes(result.action?.type)) {
-            const label = this.engine.resolve(result.action, {
-              size: this.data.size,
-              defaultMove: { depth: 1, count: 1, dir: 1 },
-            }).label;
+            const label = this.engine.resolve(
+              result.action,
+              {
+                size: this.data.size,
+                defaultMove: { depth: 1, count: 1, dir: 1 },
+              },
+              result.binding,
+            ).label;
             this.pressedLabels.set(e.code, label);
             if (result.action.type === 'move') {
               this.pendingMoveLabel = label;

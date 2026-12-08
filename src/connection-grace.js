@@ -1,4 +1,4 @@
-export const CONNECTION_GRACE_MS = 5000;
+export const CONNECTION_GRACE_MS = 15000;
 export const REQUEST_TIMEOUT_MS = 5000;
 // The browser's offline signal is a hint. Keep the same attempt/average sequence
 // during a short interruption, and use a monotonic deadline even in a throttled tab.
@@ -43,8 +43,7 @@ export class ConnectionGrace {
     this.timer = null;
     this.onExpired();
     this.resolve(false);
-    for (const reject of this.expirationListeners)
-      reject(Error('Connection lost for five seconds'));
+    for (const reject of this.expirationListeners) reject(Error('Connection lost for 15 seconds'));
     this.expirationListeners.clear();
   }
   online({ confirmed = true } = {}) {

@@ -279,6 +279,84 @@ test('keyboard and timer use the space beside the square puzzle', async ({ page 
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(844);
   await page.screenshot({ path: 'test-results/keyboard-corner-mobile.png' });
 });
+test('explicit Shift move chords keep their assigned moves and legends', async ({ page }) => {
+  test.setTimeout(90_000);
+  await setup(page);
+  await page.evaluate(async () => {
+    const { decodeKeyboardStorage, encodeKeyboardStorage } =
+      await import('/src/keyboard-storage.js');
+    const saved = decodeKeyboardStorage(JSON.parse(localStorage.getItem('master-fto-keyboard-v2')));
+    const mode = saved.profiles[4].modes[0];
+    for (const [key, dir] of [
+      ['J', 1],
+      ['F', -1],
+    ]) {
+      const binding = mode.bindings.find((b) => b.trigger === `Key${key}+Shift`);
+      binding.action = { type: 'move', face: 'U', dir, kind: 'outer', depth: 1 };
+    }
+    mode.bindings = mode.bindings.filter((b) => b.trigger !== 'KeyR+Shift');
+    localStorage.setItem('master-fto-keyboard-v2', encodeKeyboardStorage(saved));
+  });
+  await page.reload();
+  await ready(page);
+  for (const shift of ['ShiftLeft', 'ShiftRight']) {
+    await page.keyboard.down(shift);
+    for (const [code, label, dir] of [
+      ['KeyJ', 'U', 1],
+      ['KeyF', 'U′', -1],
+    ]) {
+      await expect(page.locator(`#keyboard-svg [data-code="${code}"] text`)).toHaveText(label);
+      await page.keyboard.press(code);
+      expect((await snapshot(page)).history.at(-1)).toMatchObject({
+        name: 'U',
+        dir,
+        depth: 1,
+        count: 1,
+      });
+    }
+    const before = (await snapshot(page)).history.length;
+    await page.keyboard.press('KeyR');
+    expect((await snapshot(page)).history).toHaveLength(before);
+    await expect(page.locator('#keyboard-svg [data-code="KeyR"] text')).toHaveText('');
+    await page.keyboard.up(shift);
+  }
+});
+test('held and tapped suffix keys never rewrite literal keyboard moves', async ({ page }) => {
+  test.setTimeout(90_000);
+  await setup(page);
+  await page.evaluate(async () => {
+    const { decodeKeyboardStorage, encodeKeyboardStorage } =
+      await import('/src/keyboard-storage.js');
+    const saved = decodeKeyboardStorage(JSON.parse(localStorage.getItem('master-fto-keyboard-v2')));
+    saved.profiles[4].literalVersion = 1;
+    saved.profiles[4].modes[0].bindings = [
+      ['F', { type: 'move', face: 'U', dir: 1, kind: 'outer', depth: 1 }],
+      ['Shift', { type: 'hold-slice' }],
+      ['Ctrl', { type: 'hold-wide' }],
+      ['Alt', { type: 'hold-reverse' }],
+      ['Space', { type: 'depth', depth: 2 }],
+      ['2', { type: 'depth', depth: 2 }],
+    ].map(([trigger, action], i) => ({ id: `literal-test-${i}`, trigger, action }));
+    localStorage.setItem('master-fto-keyboard-v2', encodeKeyboardStorage(saved));
+  });
+  await page.reload();
+  await ready(page);
+  for (const key of ['ShiftLeft', 'ControlLeft', 'AltLeft', 'MetaLeft', 'Space', 'Digit2']) {
+    const before = (await snapshot(page)).history.length;
+    await page.keyboard.down(key);
+    await page.keyboard.press('KeyF');
+    await page.keyboard.up(key);
+    expect((await snapshot(page)).history).toHaveLength(before);
+  }
+  if ((await snapshot(page)).keyboard.pending !== null) await page.keyboard.press('Digit2');
+  const before = (await snapshot(page)).history.length;
+  await page.keyboard.press('Digit2');
+  await page.keyboard.press('KeyF');
+  expect((await snapshot(page)).history).toHaveLength(before);
+  await page.keyboard.press('Digit2');
+  await page.keyboard.press('KeyF');
+  expect((await snapshot(page)).history.at(-1)).toMatchObject({ depth: 1, count: 1 });
+});
 test('all press highlights release immediately; the next turn is not sliced', async ({ page }) => {
   await setup(page, '20');
   const immediate = await page.evaluate(() => {

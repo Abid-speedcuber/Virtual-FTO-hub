@@ -1,3 +1,4 @@
+import { migrateLiteralBindings } from './keyboard-migration.js';
 import { validRotationPair, pairLabel } from './rotation-actions.js';
 // Physical-code bindings are independent of the character produced by the OS.
 export const FACE_NAMES = ['U', 'R', 'F', 'BR', 'L', 'B', 'BL', 'D'];
@@ -75,8 +76,8 @@ export function parseTrigger(text) {
         ),
       ].sort(),
     );
-  if (strokes.length > 6 || strokes.some((s) => s.length > 5))
-    throw Error('Use at most six sequence steps and five keys per chord.');
+  if (strokes.length > 12 || strokes.some((s) => s.length > 5))
+    throw Error('Use at most twelve sequence steps and five keys per chord.');
   return strokes;
 }
 export const triggerKey = (text) =>
@@ -102,17 +103,19 @@ const modifierFlags = [
   ['Alt', 'altKey'],
   ['Meta', 'metaKey'],
 ];
-const strokeMatches = (stroke, pressed, code, logicalModifiers, allowedModifiers = new Set()) => {
+const strokeMatches = (stroke, pressed, code, logicalModifiers, requiredKeys = []) => {
   const strokeModifiers = new Set(
     stroke.filter((key) => MODIFIERS.includes(modifierOf(key))).map(modifierOf),
   );
   const activeModifiers =
     logicalModifiers ??
     new Set([...pressed].map(modifierOf).filter((modifier) => MODIFIERS.includes(modifier)));
-  const unmatched = [...activeModifiers].filter(
-    (modifier) => !strokeModifiers.has(modifier) && !allowedModifiers.has(modifier),
-  );
-  if (unmatched.length || [...strokeModifiers].some((modifier) => !activeModifiers.has(modifier)))
+  const unmatched = [...activeModifiers].filter((modifier) => !strokeModifiers.has(modifier));
+  if (
+    unmatched.length ||
+    [...strokeModifiers].some((modifier) => !activeModifiers.has(modifier)) ||
+    requiredKeys.some((key) => !intersects(stroke, [key]))
+  )
     return false;
   // A new modifier must belong to this trigger. Otherwise Alt after Shift
   // can reactivate Shift's binding merely because Shift is already held.
@@ -136,6 +139,8 @@ export function equivalentTrigger(a, b) {
 export const validModeName = (name) =>
   typeof name === 'string' && /^\S{1,6}(?: \S{1,6})?$/u.test(name);
 export function validateConfig(config, { legacyNames = false } = {}) {
+  if (config?.literalVersion !== undefined && config.literalVersion !== 1)
+    throw Error('Unknown literal keyboard version.');
   if (config?.suffixMode !== undefined && !['toggle', 'one-shot'].includes(config.suffixMode))
     throw Error('Suffix behavior must be toggle or one-shot.');
   if (
@@ -168,7 +173,7 @@ export function validateConfig(config, { legacyNames = false } = {}) {
       mode.name.length > 60 ||
       (!legacyNames && !validModeName(mode.name)) ||
       !Array.isArray(mode.bindings) ||
-      mode.bindings.length > 400
+      mode.bindings.length > 50000
     )
       throw Error(
         'Mode names need one or two words, up to 6 characters each, separated by one space.',
@@ -194,6 +199,7 @@ export function validateConfig(config, { legacyNames = false } = {}) {
         throw Error('Binding IDs must be unique.');
       bindingIds.add(binding.id);
       triggers.add(key);
+      if (binding.suffixTrigger !== undefined) parseTrigger(binding.suffixTrigger);
       const a = binding.action;
       if (
         !a ||
@@ -251,27 +257,34 @@ export function validateConfig(config, { legacyNames = false } = {}) {
       if (a.type.startsWith('hold-') && parseTrigger(binding.trigger).length !== 1)
         throw Error('Held actions need a single key or chord, not a tap sequence.');
     }
-    // A tap sequence may start with a held-action key, but never an immediate
-    // move/depth/command: that would execute before the sequence is complete.
+    // Index compatible physical strokes so expanded legacy profiles validate
+    // in linear time rather than comparing every pair of generated bindings.
     const bindings = mode.bindings.map((b) => ({ ...b, steps: parseTrigger(b.trigger) }));
-    for (let i = 0; i < bindings.length; i++)
-      for (let j = i + 1; j < bindings.length; j++) {
-        const a = bindings[i],
-          b = bindings[j];
-        if (a.steps.length === b.steps.length && a.steps.every((s, k) => sameStroke(s, b.steps[k])))
-          throw Error(
-            `“${displayTrigger(a.trigger)}” overlaps “${displayTrigger(b.trigger)}” in ${mode.name}. Use distinct physical keys or a different mode.`,
-          );
-      }
-    for (const a of bindings)
-      for (const b of bindings) {
-        if (a === b || a.steps.length >= b.steps.length || a.action.type.startsWith('hold-'))
-          continue;
-        if (a.steps.every((s, i) => sameStroke(s, b.steps[i])))
-          throw Error(
-            `“${displayTrigger(a.trigger)}” executes before “${displayTrigger(b.trigger)}”. Remove the shorter binding or use a held chord.`,
-          );
-      }
+    const key = (steps) => steps.map((step) => step.map(modifierOf).sort().join('+')).join(' ');
+    const groups = new Map();
+    for (const binding of bindings) {
+      const id = key(binding.steps),
+        group = groups.get(id) ?? [];
+      if (group.some((other) => other.steps.every((step, i) => sameStroke(step, binding.steps[i]))))
+        throw Error(
+          `“${displayTrigger(binding.trigger)}” overlaps another binding in ${mode.name}. Use distinct physical keys or a different mode.`,
+        );
+      group.push(binding);
+      groups.set(id, group);
+    }
+    for (const binding of bindings)
+      for (let n = 1; n < binding.steps.length; n++)
+        for (const shorter of groups.get(key(binding.steps.slice(0, n))) ?? []) {
+          if (
+            shorter.action.type.startsWith('hold-') ||
+            ['depth', 'suffix-slice'].includes(shorter.action.type)
+          )
+            continue;
+          if (shorter.steps.every((step, i) => sameStroke(step, binding.steps[i])))
+            throw Error(
+              `“${displayTrigger(shorter.trigger)}” executes before “${displayTrigger(binding.trigger)}”. Remove the shorter binding or use a held chord.`,
+            );
+        }
   }
   return config;
 }
@@ -662,7 +675,8 @@ export class KeyboardEngine {
   }
   configure(config) {
     validateConfig(config);
-    this.config = { ...structuredClone(config), suffixMode: 'one-shot' };
+    this.config = migrateLiteralBindings({ ...structuredClone(config), suffixMode: 'one-shot' });
+    validateConfig(this.config);
     this.baseMode = this.config.modes.some((m) => m.id === config.activeMode)
       ? config.activeMode
       : config.modes[0].id;
@@ -672,6 +686,29 @@ export class KeyboardEngine {
         m.bindings.map((b) => ({ ...b, steps: parseTrigger(b.trigger) })),
       ]),
     );
+    this.specialKeys = new Map(
+      [...this.compiled].map(([mode, bindings]) => [
+        mode,
+        bindings.filter(
+          (binding) =>
+            ['depth', 'suffix-slice'].includes(binding.action.type) ||
+            binding.action.type.startsWith('hold-'),
+        ),
+      ]),
+    );
+    this.byCode = new Map();
+    for (const [mode, bindings] of this.compiled) {
+      const index = new Map();
+      for (const binding of bindings)
+        for (const token of binding.steps.at(-1))
+          for (const code of MODIFIERS.includes(token)
+            ? [token, `${token}Left`, `${token}Right`]
+            : [token]) {
+            if (!index.has(code)) index.set(code, new Set());
+            index.get(code).add(binding);
+          }
+      this.byCode.set(mode, index);
+    }
     this.clear();
   }
   clear({ selection = true } = {}) {
@@ -752,7 +789,11 @@ export class KeyboardEngine {
     let result;
     for (const press of released)
       if (!cancel && !press.active && !press.superseded) {
-        this.selectSuffix(press.action, { code: press.code, mode: press.mode });
+        this.selectSuffix(press.action, {
+          code: press.code,
+          mode: press.mode,
+          trigger: press.binding.suffixTrigger ?? press.binding.trigger,
+        });
         result = { handled: true, action: press.action, binding: press.binding };
       }
     return result;
@@ -775,31 +816,49 @@ export class KeyboardEngine {
     }
     return released;
   }
-  modifierContext() {
-    const ordinaryModifiers = Object.entries(this.mode.keyRoles ?? {})
-      .filter(([code, role]) => ['move', 'action'].includes(role) && this.pressed.has(code))
-      .map(([code]) => modifierOf(code))
-      .filter((code) => MODIFIERS.includes(code));
-    const suffixModifiers = this.suffixPresses
-      .filter((press) => !press.superseded && this.pressed.has(press.code))
-      .flatMap((press) => press.keys.map(modifierOf))
-      .filter((code) => MODIFIERS.includes(code));
-    const allowed = new Set([
-      ...ordinaryModifiers,
-      ...suffixModifiers,
-      ...this.effectiveHolds
-        .flatMap((hold) => hold.keys.map(modifierOf))
-        .filter((modifier) => MODIFIERS.includes(modifier)),
-    ]);
-    for (const binding of this.compiled.get(this.mode.id))
-      if (
-        binding.action.type.startsWith('hold-') &&
-        binding.steps.length === 1 &&
-        binding.steps[0].every((key) => MODIFIERS.includes(key)) &&
-        binding.steps[0].every((key) => held(this.pressed, key))
-      )
-        for (const key of binding.steps[0]) allowed.add(modifierOf(key));
-    return allowed;
+  chordKeys(pressed = this.pressed) {
+    // Held suffix/action keys are chord components, never implicit prefixes.
+    return [...pressed].filter(
+      (code) =>
+        this.suffixPresses.some(
+          (press) => !press.superseded && press.keys.some((key) => compatibleKey(key, code)),
+        ) ||
+        this.effectiveHolds.some((hold) => hold.keys.some((key) => compatibleKey(key, code))) ||
+        this.specialKeys
+          .get(this.mode.id)
+          .some(
+            (binding) =>
+              (['depth', 'suffix-slice'].includes(binding.action.type) ||
+                binding.action.type.startsWith('hold-')) &&
+              binding.steps.length === 1 &&
+              binding.steps[0].some((key) => compatibleKey(key, code)),
+          ),
+    );
+  }
+  selectedSteps() {
+    const selected = [];
+    const active = this.suffixPresses.filter(
+      (press) => !press.superseded && this.pressed.has(press.code),
+    );
+    for (const [type, value, source] of [
+      ['depth', this.pending, this.pendingSource],
+      ['suffix-slice', this.slicePending, this.sliceSource],
+    ]) {
+      if (!value || active.some((press) => press.action.type === type)) continue;
+      const trigger =
+        source?.trigger ??
+        this.compiled
+          .get(this.mode.id)
+          .find(
+            (binding) =>
+              binding.action.type === type && (type !== 'depth' || binding.action.depth === value),
+          )?.trigger;
+      if (trigger) selected.push(...parseTrigger(trigger));
+    }
+    for (const press of active)
+      if (!press.keys.every((key) => held(this.pressed, key)))
+        selected.push(...parseTrigger(press.binding.suffixTrigger ?? press.binding.trigger));
+    return selected;
   }
   // Custom non-modifier keys can serve as modifiers, e.g. hold A, then F.
   find(
@@ -808,17 +867,31 @@ export class KeyboardEngine {
     pressed = this.pressed,
     logicalModifiers = this.logicalModifiers,
   ) {
-    const bindings = this.compiled.get(this.mode.id),
+    const bindings = this.byCode.get(this.mode.id).get(code) ?? [],
+      required = this.chordKeys(pressed),
+      selectedSteps = this.selectedSteps(),
       candidates = [];
     for (const binding of bindings) {
       const steps = binding.steps,
         last = steps.at(-1);
-      if (!strokeMatches(last, pressed, code, logicalModifiers, this.modifierContext())) continue;
-      const preceding = steps.slice(0, -1);
       if (
-        preceding.length > sequence.length ||
+        !strokeMatches(
+          last,
+          pressed,
+          code,
+          logicalModifiers,
+          ['depth', 'suffix-slice'].includes(binding.action.type) ? [] : required,
+        )
+      )
+        continue;
+      const preceding = steps.slice(0, -1);
+      const selected = ['move', 'rotate'].includes(binding.action.type) ? selectedSteps : [];
+      const history = [...selected, ...sequence];
+      if (selected.length && preceding.length < selected.length) continue;
+      if (
+        preceding.length > history.length ||
         !preceding.every(
-          (s, i) => s.join('+') === sequence[sequence.length - preceding.length + i]?.join('+'),
+          (s, i) => s.join('+') === history[history.length - preceding.length + i]?.join('+'),
         )
       )
         continue;
@@ -832,25 +905,26 @@ export class KeyboardEngine {
     );
   }
   prefix(code) {
-    const candidates = [];
+    const candidates = [],
+      required = this.chordKeys(),
+      selectedSteps = this.selectedSteps();
     for (const binding of this.compiled.get(this.mode.id))
       for (let n = 0; n < binding.steps.length - 1; n++) {
         const before = binding.steps.slice(0, n),
-          stroke = binding.steps[n];
+          stroke = binding.steps[n],
+          selected = ['move', 'rotate'].includes(binding.action.type) ? selectedSteps : [],
+          history = [...selected, ...this.sequence];
         if (
-          before.length > this.sequence.length ||
+          before.length > history.length ||
           !before.every(
-            (step, i) =>
-              step.join('+') === this.sequence[this.sequence.length - before.length + i]?.join('+'),
+            (step, i) => step.join('+') === history[history.length - before.length + i]?.join('+'),
           )
         )
           continue;
-        if (
-          strokeMatches(stroke, this.pressed, code, this.logicalModifiers, this.modifierContext())
-        )
+        if (strokeMatches(stroke, this.pressed, code, this.logicalModifiers, required))
           candidates.push({
             binding,
-            sequence: [...before, stroke],
+            sequence: [...before, stroke].slice(selected.length),
             score: (n + 1) * 20 + stroke.length,
           });
       }
@@ -866,7 +940,11 @@ export class KeyboardEngine {
       prefix = this.prefix(code);
     const score = binding ? binding.steps.length * 20 + binding.steps.at(-1).length : 0;
     this.lastStroke = now;
-    if (prefix && prefix.score > score) {
+    if (
+      prefix &&
+      prefix.score > score &&
+      !['depth', 'suffix-slice'].includes(binding?.action.type)
+    ) {
       this.sequence = prefix.sequence;
       return { handled: true, prefix: prefix.binding };
     }
@@ -881,17 +959,22 @@ export class KeyboardEngine {
       return { handled: true, unavailable: true, binding };
     }
     if (['depth', 'suffix-slice'].includes(action.type)) {
+      const suffixStroke = parseTrigger(binding.suffixTrigger ?? binding.trigger).at(-1);
       // A tap is selected on release. A hold (or a chord with a move) remains
       // active across accepted turns and never becomes a sticky suffix afterward.
       const existing = this.suffixPresses.find(
-        (p) => !p.superseded && p.keys.every((key) => stroke.includes(key)),
+        (p) => !p.superseded && p.keys.every((key) => suffixStroke.includes(key)),
       );
       const owner = MODIFIERS.includes(modifierOf(code)) && existing ? existing.code : code;
       for (const press of this.suffixPresses)
-        if (press.keys.every((key) => stroke.includes(key))) press.superseded = true;
+        if (
+          press.action.type === action.type &&
+          press.keys.every((key) => suffixStroke.includes(key))
+        )
+          press.superseded = true;
       this.suffixPresses.push({
         code: owner,
-        keys: stroke,
+        keys: suffixStroke,
         action,
         binding,
         mode: this.mode.id,
@@ -924,7 +1007,7 @@ export class KeyboardEngine {
     }
     return { handled: true, action, binding };
   }
-  resolve(action, context) {
+  resolve(action, context, binding) {
     if (action.type === 'rotate')
       return {
         face: action.face,
@@ -939,10 +1022,13 @@ export class KeyboardEngine {
         ...(action.angle !== undefined ? { angle: action.angle } : {}),
         ...(action.vertex ? { vertex: true } : {}),
       };
-    const holds = this.effectiveHolds.map((h) => h.action.type),
-      suffixes = this.activeSuffixes;
+    // Keyboard bindings are literal. Suffixes and held transforms apply only
+    // to pointer gestures, which have no binding of their own.
+    const holds = binding ? [] : this.effectiveHolds.map((h) => h.action.type),
+      suffixes = binding ? [] : this.activeSuffixes;
     const depth =
-      suffixes.filter((p) => p.action.type === 'depth').at(-1)?.action.depth ?? this.pending;
+      suffixes.filter((p) => p.action.type === 'depth').at(-1)?.action.depth ??
+      (binding ? null : this.pending);
     let start = 1,
       count = 1,
       dir = action.dir;
@@ -963,7 +1049,7 @@ export class KeyboardEngine {
       count = depth ?? 2;
     }
     if (
-      this.slicePending ||
+      (!binding && this.slicePending) ||
       suffixes.some((p) => p.action.type === 'suffix-slice') ||
       holds.includes('hold-slice')
     ) {
@@ -1011,8 +1097,8 @@ export class KeyboardEngine {
         return context.canPause ? (context.manualPaused ? 'Resume' : 'Pause') : '';
       if (binding.action.type === 'depth' && binding.action.depth > context.size) return '';
       return ['move', 'rotate'].includes(binding.action.type)
-        ? this.resolve(binding.action, context).valid
-          ? this.resolve(binding.action, context).label
+        ? this.resolve(binding.action, context, binding).valid
+          ? this.resolve(binding.action, context, binding).label
           : ''
         : binding.action.type === 'depth' && binding.action.depth === context.size
           ? 'Rot'
@@ -1032,8 +1118,6 @@ export class KeyboardEngine {
     const binding = this.labelBinding(code);
     const active = this.activeSuffixes,
       heldSuffix = active.find((p) => p.code === code);
-    const depth =
-      active.filter((p) => p.action.type === 'depth').at(-1)?.action.depth ?? this.pending;
     const selectedSlice =
       heldSuffix?.action.type === 'suffix-slice' ||
       (this.slicePending &&
@@ -1046,13 +1130,15 @@ export class KeyboardEngine {
         this.pending <= context.size &&
         ((this.pendingSource?.code === code && this.pendingSource.mode === this.mode.id) ||
           (binding?.action.type === 'depth' && binding.action.depth === this.pending)));
-    const move = binding?.action.type === 'move' ? this.resolve(binding.action, context) : null;
-    const affected = (depth !== null || this.slicePending || active.length > 0) && !!move?.valid;
     const selectedDepth =
       heldSuffix?.action.type === 'depth' ? heldSuffix.action.depth : this.pending;
     return {
       selected: !!selected,
-      affected,
+      affected:
+        !!binding &&
+        ['move', 'rotate'].includes(binding.action.type) &&
+        (this.selectedSteps().length > 0 ||
+          active.some((press) => binding.steps.at(-1).some((token) => press.keys.includes(token)))),
       label: selectedSlice
         ? heldSuffix
           ? 'Slice'

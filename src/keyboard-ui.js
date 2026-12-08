@@ -1,3 +1,5 @@
+import { encodeKeyboardStorage, decodeKeyboardStorage } from './keyboard-storage.js';
+import { migrateLiteralBindings } from './keyboard-migration.js';
 import { ActionBindingsUI } from './action-bindings-ui.js';
 import {
   KeyboardEngine,
@@ -164,12 +166,15 @@ export class KeyboardUI {
     this.pointerKeys = new Map();
     this.config = defaultConfig(this.size);
     try {
-      const saved = JSON.parse(localStorage.getItem('master-fto-keyboard-v2') || 'null');
+      const saved = decodeKeyboardStorage(
+        JSON.parse(localStorage.getItem('master-fto-keyboard-v2') || 'null'),
+      );
       if (saved) {
         this.profiles = saved.profiles ?? {};
-        for (const config of Object.values(this.profiles)) {
+        for (const [size, config] of Object.entries(this.profiles)) {
           validateConfig(config, { legacyNames: true });
           migrateNames(config);
+          migrateLiteralBindings(config, Number(size));
         }
         this.config = this.profiles[this.size] ?? defaultConfig(this.size);
         this.config.display = { ...defaultConfig(this.size).display, ...saved.display };
@@ -191,8 +196,10 @@ export class KeyboardUI {
       this.storageOK = false;
     }
     migrateNames(this.config);
+    migrateLiteralBindings(this.config, this.size);
     this.sanitizeDisplay();
     this.engine = new KeyboardEngine(this.config);
+    if (this.storageOK) this.save();
     this.install();
     this.renderLayout();
     this.renderSettings();
@@ -213,6 +220,7 @@ export class KeyboardUI {
     this.config = structuredClone(this.profiles[size] ?? defaultConfig(size));
     this.config.display = display;
     migrateNames(this.config);
+    migrateLiteralBindings(this.config, this.size);
     this.sanitizeDisplay();
     this.engine.configure(this.config);
     this.clear({ selection: true });
@@ -242,7 +250,11 @@ export class KeyboardUI {
     try {
       localStorage.setItem(
         'master-fto-keyboard-v2',
-        JSON.stringify({ version: 2, profiles: this.profiles, display: this.config.display }),
+        encodeKeyboardStorage({
+          version: 2,
+          profiles: this.profiles,
+          display: this.config.display,
+        }),
       );
       this.storageOK = true;
     } catch {
@@ -320,6 +332,7 @@ export class KeyboardUI {
   commit(next) {
     validateConfig(next);
     migrateNames(next);
+    migrateLiteralBindings(next, this.size);
     next.suffixMode = 'one-shot';
     if (!next.modes.some((m) => m.id === next.activeMode)) next.activeMode = next.modes[0].id;
     this.config = next;
@@ -411,7 +424,7 @@ export class KeyboardUI {
       this.pressedLabels.set(
         event.code,
         ['move', 'rotate'].includes(action?.type)
-          ? this.engine.resolve(action, this.context()).label
+          ? this.engine.resolve(action, this.context(), result.binding).label
           : result.prefix
             ? `${this.engine.actionText(result.prefix.action)} …`
             : this.engine.label(event.code, this.context()),
@@ -419,7 +432,7 @@ export class KeyboardUI {
     if (this.keycaps.has(event.code)) this.paintKey(event.code);
     this.renderLights();
     if (['move', 'rotate'].includes(action?.type)) {
-      const move = this.engine.resolve(action, this.context());
+      const move = this.engine.resolve(action, this.context(), result.binding);
       if (!move.valid)
         this.notice(
           `${move.label} needs at least ${move.depth + move.count - 1} layers. Press the selected suffix again to clear it.`,

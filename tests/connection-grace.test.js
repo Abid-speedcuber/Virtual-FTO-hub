@@ -31,16 +31,16 @@ test('a 400ms interruption preserves the sequence and releases waiting results',
   online = true;
   c.online();
   assert.equal(await waiting, true);
-  clock.advance(6000);
+  clock.advance(16000);
   assert.equal(expired, 0);
 });
-test('exactly five seconds expires once; repeated offline events cannot extend the deadline', async () => {
+test('exactly 15 seconds expires once; repeated offline events cannot extend the deadline', async () => {
   const clock = fakeClock();
   let expired = 0;
   const c = new ConnectionGrace({ ...clock, online: () => false, onExpired: () => expired++ });
   c.offline();
   const waiting = c.wait();
-  clock.advance(4000);
+  clock.advance(14000);
   c.offline();
   clock.advance(999);
   assert.equal(expired, 0);
@@ -56,7 +56,7 @@ test('a throttled timeout cannot hide a long disconnect when the online event ar
   let expired = 0;
   const c = new ConnectionGrace({ ...clock, online: () => true, onExpired: () => expired++ });
   c.offline();
-  clock.jump(6000);
+  clock.jump(16000);
   assert.equal(c.online(), false);
   assert.equal(expired, 1);
 });
