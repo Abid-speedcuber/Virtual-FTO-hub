@@ -198,6 +198,7 @@
                   ></button>
                 </div>
                 <span id="timer-result"></span>
+                <span id="input-buffer-status" role="status" hidden>Keyboard buffer</span>
               </div>
               <dl class="timer-metrics">
                 <div>
@@ -879,6 +880,23 @@
                 ></span
               ><input id="auto-next-solve" type="checkbox" role="switch"
             /></label>
+            <label class="setting" id="buffer-time-setting"
+              ><span
+                >Buffer time<small
+                  >Ignore puzzle keys for this many seconds after a solve. 0 disables.</small
+                ></span
+              ><span class="label-angle-controls"
+                ><input
+                  id="buffer-time"
+                  type="number"
+                  min="0"
+                  max="60"
+                  step="0.5"
+                  value="3"
+                  aria-label="Buffer time in seconds"
+                /><span aria-hidden="true">s</span></span
+              ></label
+            >
             <div class="setting">
               <span
                 >Keyboard &amp; bindings<small

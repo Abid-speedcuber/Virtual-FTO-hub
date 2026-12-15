@@ -376,6 +376,10 @@ export class KeyboardUI {
       );
   }
   down(event) {
+    if (this.context().keyboardBuffered && !this.blocked(event)) {
+      if (!event.target?.closest?.('button,a')) event.preventDefault();
+      return;
+    }
     this.input?.('down', event);
     if (this.context().manualPaused) {
       if (this.blocked(event) || event.repeat) return;

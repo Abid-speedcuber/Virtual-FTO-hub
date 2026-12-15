@@ -99,7 +99,10 @@ test('next-solve setting automatically presents a scramble and resets the mode b
 }) => {
   const keyboard = defaultConfig(3);
   keyboard.activeMode = 'eif-r';
-  await seed(page, { keyboard, preferences: { autoNextSolve: true, autoDefaultMode: true } });
+  await seed(page, {
+    keyboard,
+    preferences: { autoNextSolve: true, autoDefaultMode: true, bufferTime: 0 },
+  });
   await page.keyboard.press('KeyF');
   await page.waitForFunction(() => window.fto.snapshot().timer.status === 'ready');
   const state = await snap(page);

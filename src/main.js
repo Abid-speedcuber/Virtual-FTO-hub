@@ -256,6 +256,38 @@ for (const [id, key, fallback] of [
 ]) {
   $(id).checked = typeof preferences[key] === 'boolean' ? preferences[key] : fallback;
 }
+const bufferSeconds = (value) => (Number.isFinite(value) ? THREE.MathUtils.clamp(value, 0, 60) : 3);
+let bufferTime = bufferSeconds(preferences.bufferTime),
+  keyboardBufferUntil = 0,
+  keyboardBufferTimer = null;
+function keyboardBuffered() {
+  return !replayActive && $('auto-next-solve').checked && performance.now() < keyboardBufferUntil;
+}
+function clearKeyboardBuffer() {
+  clearTimeout(keyboardBufferTimer);
+  keyboardBufferTimer = null;
+  keyboardBufferUntil = 0;
+  $('input-buffer-status').hidden = true;
+}
+function startKeyboardBuffer() {
+  clearKeyboardBuffer();
+  if (!$('auto-next-solve').checked || bufferTime === 0) return;
+  keyboardBufferUntil = performance.now() + bufferTime * 1000;
+  keyboard?.clear({ selection: true });
+  $('input-buffer-status').hidden = false;
+  keyboardBufferTimer = setTimeout(clearKeyboardBuffer, bufferTime * 1000);
+}
+function renderBufferSettings() {
+  $('buffer-time').value = String(bufferTime);
+  $('buffer-time').disabled = !$('auto-next-solve').checked;
+  if (!$('auto-next-solve').checked) clearKeyboardBuffer();
+}
+renderBufferSettings();
+$('buffer-time').onchange = () => {
+  bufferTime = bufferSeconds($('buffer-time').valueAsNumber);
+  renderBufferSettings();
+  saveSettings();
+};
 const projectionSettings = {
   outward: projectionDistance(preferences.inspectionProjectionOutward, PROJECTION_OFFSET),
   backward: projectionDistance(preferences.inspectionProjectionBackward, PROJECTION_BACK_OFFSET),
@@ -306,6 +338,7 @@ function saveSettings() {
         inspectionProjectionOpacity: projectionSettings.opacity,
         autoDefaultMode: $('auto-default-mode').checked,
         autoNextSolve: $('auto-next-solve').checked,
+        bufferTime,
         showStatistics: $('show-statistics').checked,
         printStatScrambles: $('print-stat-scrambles').checked,
         faceColors,
@@ -331,6 +364,7 @@ for (const id of [
   'print-stat-scrambles',
 ])
   $(id).onchange = () => {
+    if (id === 'auto-next-solve') renderBufferSettings();
     saveSettings();
     renderTimer();
   };
@@ -757,6 +791,17 @@ function resumeManualPause() {
   draw();
 }
 $('pause').onclick = toggleManualPause;
+// Catch solve shortcuts as well as move bindings, without blocking settings.
+window.addEventListener(
+  'keydown',
+  (event) => {
+    if (!keyboardBuffered() || keyboard?.blocked(event)) return;
+    if (event.code !== 'Escape' && event.target?.closest?.('button,a')) return;
+    if (event.code !== 'Tab') event.preventDefault();
+    event.stopImmediatePropagation();
+  },
+  true,
+);
 // Consume the resume key so it cannot also turn a face or select a suffix.
 window.addEventListener(
   'keydown',
@@ -957,6 +1002,7 @@ function commitAction(action, move) {
         turnIndex: history.length - undoFloor,
       });
     if (solved && session.finish(phaseTracker.serialize(), elapsed)) {
+      startKeyboardBuffer();
       const recording = recorder.finish(session.lastMs, session.newBest, phaseTracker.serialize());
       network.finish(recording, { localPB: session.newBest });
       archiveAttempt(recording);
@@ -1762,6 +1808,9 @@ window.fto = {
     pointerMode,
     undoFloor,
     manualPaused,
+    keyboardBufferRemainingMs: keyboardBuffered()
+      ? Math.max(0, keyboardBufferUntil - performance.now())
+      : 0,
     ready: document.documentElement.hasAttribute('data-app-ready'),
     animationMs: animationDuration(TURN_ANIMATION_MS),
     outerTurnBias,
@@ -1877,6 +1926,7 @@ keyboard = new KeyboardUI({
     scrambling: isScrambling(),
     canPause: ['running', 'paused'].includes(session.status),
     manualPaused,
+    keyboardBuffered: keyboardBuffered(),
     defaultMove: { depth: 1, count: 1, dir: 1 },
   }),
   move: executeMove,
