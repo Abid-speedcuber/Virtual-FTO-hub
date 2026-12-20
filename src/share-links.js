@@ -1,7 +1,7 @@
 export const SHARE_BASE = 'https://ftoers.web.app/virtual/';
 export const SHORT_LINK_PATH = /^\/s\/([a-f0-9]{32})\/?$/;
 
-const productionPreviewOrigin = 'https://ftoers-replay.master-fto-sim.workers.dev';
+const productionPreviewOrigin = 'https://solve-replay.ftoers-fto-simulator.workers.dev';
 const previewOrigin = import.meta.env?.VITE_REPLAY_PREVIEW_ORIGIN ?? productionPreviewOrigin;
 
 export function shortLinkURL(code) {

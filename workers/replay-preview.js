@@ -43,6 +43,7 @@ ${target ? "<script>location.replace(document.querySelector('a').href)</script>"
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
+      Vary: 'Sec-Fetch-Mode, Sec-Fetch-Dest',
       'Content-Security-Policy':
         "default-src 'none'; script-src 'sha256-51Zd7VuTFDr1lLbcLWgBPh/84t+FEDEOZUgU6z1Y+IA='; base-uri 'none'; frame-ancestors 'none'",
       'Referrer-Policy': 'no-referrer',
@@ -63,6 +64,22 @@ export default {
     if (!code) return unavailable();
 
     const target = SHARE_BASE + '#short=' + code;
+    if (
+      !image &&
+      request.method === 'GET' &&
+      request.headers.get('Sec-Fetch-Mode') === 'navigate' &&
+      request.headers.get('Sec-Fetch-Dest') === 'document'
+    ) {
+      return new Response(null, {
+        status: 302,
+        headers: {
+          Location: target,
+          'Cache-Control': 'no-store',
+          Vary: 'Sec-Fetch-Mode, Sec-Fetch-Dest',
+          'Referrer-Policy': 'no-referrer',
+        },
+      });
+    }
     try {
       const response = await fetch(new URL('/rest/v1/rpc/get_short_link', env.SUPABASE_URL), {
         method: 'POST',

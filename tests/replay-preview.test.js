@@ -9,7 +9,7 @@ const env = { SUPABASE_URL: 'https://database.example.test', SUPABASE_PUBLIC_KEY
 
 test('temporary shares use the deployed preview endpoint by default', () => {
   const link = shortLinkURL(code);
-  assert.equal(link, 'https://ftoers-replay.master-fto-sim.workers.dev/s/' + code);
+  assert.equal(link, 'https://solve-replay.ftoers-fto-simulator.workers.dev/s/' + code);
   assert.equal(previewLinkCode(new URL(link)), code);
   assert.equal(previewLinkCode(new URL(url)), null);
 });
@@ -35,6 +35,18 @@ test('serves solve metadata in the first response and opens the existing replay'
   );
   assert.ok(body.includes('https://ftoers.web.app/virtual/#short=' + code));
   assert.ok(!body.includes('private-id'));
+});
+
+test('browser navigation redirects directly without rendering a page or fetching the recording', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('Unexpected lookup'));
+  const request = new Request(url, {
+    headers: { 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' },
+  });
+  const response = await worker.fetch(request, env);
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get('Location'), 'https://ftoers.web.app/virtual/#short=' + code);
+  assert.equal(await response.text(), '');
+  assert.equal(fetch.mock.callCount(), 0);
 });
 
 test('handles DNF and omits an unknown or invalid solver name', async (t) => {
