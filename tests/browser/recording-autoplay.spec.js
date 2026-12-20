@@ -1,5 +1,5 @@
 import { test, expect } from './fixtures.js';
-import { waitForApp } from './helpers.js';
+import { freezeClock, waitForApp } from './helpers.js';
 import { SolveRecorder } from '../../src/solve-recording.js';
 import { defaultConfig } from '../../src/keyboard-engine.js';
 import { encodeRecording } from '../../src/recording-codec.js';
@@ -62,16 +62,44 @@ for (const kind of ['short', 'rank'])
     await page.route('**/shared/account.js*', (route) =>
       route.fulfill({
         contentType: 'text/javascript',
-        body: `export const configured=false, profile=null, ready=Promise.resolve();
+        body: `export const configured=false, profile=null, ready=${kind === 'short' ? 'new Promise(()=>{})' : 'Promise.resolve()'};
       export const mountAccount=()=>{}, onAccountChange=()=>{}, openAccount=()=>{};
       export async function rpc(name,args){
         (window.cloudRequests??=[]).push({name,args});
+        if(name==='get_short_link') await new Promise(resolve=>window.releaseCloudReplay=resolve);
         if(name==='get_short_link'||name==='public_replay')return ${JSON.stringify(data)};
         return [];
       }`,
       }),
     );
     await page.goto('/#' + kind + '=example');
+    if (kind === 'short') {
+      const toast = page.locator('#recording-link-toast');
+      await expect(toast).toHaveText(/Loading recording/);
+      expect((await toast.boundingBox()).y).toBeLessThan(100);
+      await expect(page.locator('#home-replay-view')).toHaveAttribute('aria-busy', 'true');
+      await expect(page.locator('#home-replay-view canvas')).toBeVisible();
+      await expect(page.locator('#replay-scramble')).toBeVisible();
+      await expect(page.locator('#replay-scramble')).toBeEmpty();
+      await expect(page.locator('#replay-keyboard svg')).toBeVisible();
+      await expect(page.locator('#replay-keyboard svg')).toHaveText('');
+      await expect(page.locator('#home-replay-play')).toBeDisabled();
+      await expect(page.locator('#statistics-panel')).toBeHidden();
+
+      await page.waitForFunction(() => typeof window.releaseCloudReplay === 'function');
+      await freezeClock(page);
+      await page.evaluate(() => window.releaseCloudReplay());
+      await expect(toast).toBeHidden();
+      await expect(page.locator('#home-replay-view')).toHaveAttribute('aria-busy', 'false');
+      await expect(page.locator('#home-replay-play')).toBeEnabled();
+      await page.clock.runFor(999);
+      expect(await page.evaluate(() => window.fto.snapshot().replay.at)).toBe(0);
+      await expect(page.locator('#home-replay-play')).toHaveAttribute(
+        'aria-label',
+        'Play recording',
+      );
+      await page.clock.runFor(50);
+    }
     await expectAutoplay(page);
     expect(await page.evaluate(() => window.cloudRequests)).toContainEqual({
       name: kind === 'short' ? 'get_short_link' : 'public_replay',

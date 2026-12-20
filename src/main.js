@@ -1799,17 +1799,18 @@ window.fto = {
           offset: mesh.position.toArray(),
         })),
     },
-    replay: homeReplay?.active
-      ? {
-          at: homeReplay.at,
-          duration: homeReplay.presentation.duration,
-          playing: homeReplay.playing,
-          size: homeReplay.data.size,
-          sounds: homeReplay.playedSounds,
-          solved: isSolved(homeReplay.viewer.state),
-          bodies: homeReplay.viewer.bodies.map((b) => (b.group ?? b.mesh).quaternion.toArray()),
-        }
-      : null,
+    replay:
+      homeReplay?.active && !homeReplay.loading
+        ? {
+            at: homeReplay.at,
+            duration: homeReplay.presentation.duration,
+            playing: homeReplay.playing,
+            size: homeReplay.data.size,
+            sounds: homeReplay.playedSounds,
+            solved: isSolved(homeReplay.viewer.state),
+            bodies: homeReplay.viewer.bodies.map((b) => (b.group ?? b.mesh).quaternion.toArray()),
+          }
+        : null,
     recordings: {
       last: recorder.last
         ? { ms: recorder.last.solveMs, events: recorder.last.events.length }
@@ -1978,6 +1979,7 @@ homeReplay = new HomeReplay({
     keyboard.clear({ selection: true });
   },
   onExit: () => {
+    recordingUI.cancelSharedLink();
     clearRecordingLink();
     replayActive = false;
     timesKey = '';
@@ -2051,6 +2053,10 @@ const recordingUI = new RecordingUI({
     pauseSession();
   },
   play: (data, options) => homeReplay.start(data, options),
+  showLinkLoading: () => homeReplay.showLoading(),
+  stopLinkLoading: () => {
+    if (homeReplay.loading) homeReplay.stop();
+  },
 });
 averageUI = new AverageRecordingUI({
   album,
@@ -2414,7 +2420,8 @@ for (const saved of Object.values(solves)) {
   const pb = saved.recordings?.pbIsLast ? saved.recordings.last : saved.recordings?.pb;
   if (pb) archivePB(pb, pb.completedAt ?? saved.timer?.bestAt);
 }
-initNetwork().then(() => recordingUI.openSharedLink());
+initNetwork();
+recordingUI.openSharedLink();
 window.addEventListener('hashchange', () => {
   if (recordingPayload() || /^(#short=|#rank=)/.test(location.hash)) recordingUI.openSharedLink();
   else {

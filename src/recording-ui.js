@@ -31,6 +31,8 @@ export class RecordingUI {
     getRecordings,
     pause,
     play,
+    showLinkLoading,
+    stopLinkLoading,
     current,
     album,
     pauseForShare,
@@ -42,6 +44,8 @@ export class RecordingUI {
       getRecordings,
       pause,
       play,
+      showLinkLoading,
+      stopLinkLoading,
       current,
       album,
       pauseForShare,
@@ -590,8 +594,8 @@ export class RecordingUI {
   async openSharedLink() {
     const cloud = new URLSearchParams(location.hash.slice(1));
     if (cloud.has('short') || cloud.has('rank')) {
-      this.pause();
       const version = ++this.linkVersion;
+      this.showLinkLoading();
       this.showLinkToast('Loading recording…');
       try {
         let data = await getCloudRecording(
@@ -601,10 +605,12 @@ export class RecordingUI {
         data = withoutInspection(validateRecording(data));
         if (data.size !== 3) throw Error('Only 3×3 recordings are supported here');
         if (version !== this.linkVersion) return;
-        this.play(data, { autoplay: true });
-        this.showLinkToast('Recording loaded', 'success');
+        this.play(data, { autoplay: true, autoplayDelay: 1000 });
+        this.hideLinkToast();
       } catch (error) {
-        if (version === this.linkVersion) this.showLinkToast(error.message, 'error');
+        if (version !== this.linkVersion) return;
+        this.stopLinkLoading();
+        this.showLinkToast(error.message, 'error');
       }
       return;
     }
@@ -619,7 +625,6 @@ export class RecordingUI {
       this.cancelSharedLink();
       return;
     }
-    this.pause();
     this.importVersion++;
     this.importBusy = false;
     this.setImportBusy(false);
@@ -629,15 +634,17 @@ export class RecordingUI {
       '',
       location.pathname + location.search + '#replay=' + payload,
     );
-    this.showLinkToast('Importing link…');
+    this.showLinkLoading();
+    this.showLinkToast('Loading recording…');
     try {
       const data = await decodeRecording(payload);
       if (version !== this.linkVersion) return;
-      this.play(data, { autoplay: true });
-      this.showLinkToast('Recording loaded', 'success');
+      this.play(data, { autoplay: true, autoplayDelay: 1000 });
+      this.hideLinkToast();
     } catch (error) {
       if (version !== this.linkVersion) return;
       clearRecordingLink();
+      this.stopLinkLoading();
       this.showLinkToast(`Couldn’t import link: ${error.message}`, 'error');
     }
   }

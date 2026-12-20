@@ -4,7 +4,8 @@ import { PuzzleViewer } from './puzzle-viewer.js';
 import { ReplayPresentation } from './replay-presentation.js';
 import { ReplayKeyboard } from './replay-keyboard.js';
 import { ReplayPointer } from './replay-pointer.js';
-import { FACES } from './puzzle.js';
+import { FACES, solvedState } from './puzzle.js';
+import { defaultCifRotation, HOME_POSITION } from './orientation.js';
 import { formatTime } from './solve-timer.js';
 const $ = (id) => document.getElementById(id);
 export class HomeReplay {
@@ -14,7 +15,8 @@ export class HomeReplay {
     this.token = 0;
     $('home-replay-exit').innerHTML = icon('close');
     $('home-replay-play').onclick = () => {
-      if (!this.active) return;
+      if (!this.active || this.loading) return;
+      clearTimeout(this.autoplayTimer);
       if (this.at >= this.presentation.duration) this.at = 0;
       this.playing = !this.playing;
       this.lastTick = performance.now();
@@ -23,13 +25,16 @@ export class HomeReplay {
       else this.token++;
     };
     $('home-replay-progress').oninput = () => {
+      if (!this.active || this.loading) return;
+      clearTimeout(this.autoplayTimer);
       this.at = Number($('home-replay-progress').value);
       this.lastFlashEvent = null;
       this.lastTick = performance.now();
       this.render();
     };
     $('home-replay-start-marker').onclick = () => {
-      if (!this.active) return;
+      if (!this.active || this.loading) return;
+      clearTimeout(this.autoplayTimer);
       this.at = this.presentation.introMs;
       this.lastFlashEvent = null;
       this.lastTick = performance.now();
@@ -37,16 +42,69 @@ export class HomeReplay {
     };
     $('home-replay-exit').onclick = () => this.stop();
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden && this.active) {
-        this.playing = false;
-        this.token++;
-        this.render();
-      }
+      if (document.hidden) this.pause();
     });
   }
-  start(data, { autoplay = false } = {}) {
-    if (this.active) this.stop();
+  enter() {
     this.pauseLive();
+    this.active = true;
+    this.onStart();
+    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+    document.documentElement.classList.add('replaying');
+    this.previousAspect = $('solve-panel').style.getPropertyValue('--keyboard-aspect');
+    this.viewer = new PuzzleViewer($('home-replay-view'));
+  }
+  setLoading(loading) {
+    this.loading = loading;
+    document.documentElement.classList.toggle('replay-loading', loading);
+    $('home-replay-view').setAttribute('aria-busy', String(loading));
+    for (const id of [
+      'home-replay-play',
+      'home-replay-share',
+      'home-replay-progress',
+      'home-replay-start-marker',
+      'home-replay-speed',
+    ])
+      $(id).disabled = loading;
+  }
+  showLoading() {
+    if (this.active && !this.loading) this.stop({ replacing: true });
+    if (this.loading) return;
+    this.enter();
+    this.setLoading(true);
+    document.documentElement.classList.add('replay-has-keyboard');
+    $('replay-scramble').replaceChildren();
+    $('replay-scramble').hidden = false;
+    $('home-replay-stage').textContent = '';
+    $('home-replay-progress').value = '0';
+    $('home-replay-progress').style.setProperty('--replay-progress', '0%');
+    $('home-replay-time').textContent = '0.00';
+    $('home-replay-tps').textContent = '0.0 TPS';
+    $('replay-display-time').textContent = '0.00';
+    const play = $('home-replay-play');
+    play.dataset.action = 'Play';
+    play.innerHTML = icon('resume');
+    play.title = 'Play';
+    play.setAttribute('aria-label', 'Play recording');
+    this.keyboard = new ReplayKeyboard($('replay-keyboard'), { size: 3, initial: {}, events: [] });
+    this.layoutKeyboard();
+    this.viewer.colors = Array(8).fill('#888888');
+    this.viewer.setFrame(3, solvedState(3), null, [], {
+      rotation: defaultCifRotation().toArray(),
+      radius: HOME_POSITION.length(),
+    });
+    this.viewer.resize();
+  }
+  layoutKeyboard() {
+    $('solve-panel').style.setProperty(
+      '--keyboard-aspect',
+      String(this.keyboard.layout.width / this.keyboard.layout.height),
+    );
+    this.onLayout?.();
+  }
+  start(data, { autoplay = false, autoplayDelay = 0 } = {}) {
+    if (this.active && !this.loading) this.stop();
+    if (!this.active) this.enter();
     this.sharedData = withoutInspection(data);
     this.presentation = new ReplayPresentation(data);
     this.data = this.presentation.data;
@@ -56,11 +114,8 @@ export class HomeReplay {
     this.flashExpired = false;
     clearTimeout(this.flashTimer);
     this.playedSounds = 0;
-    this.active = true;
-    this.playing = autoplay;
-    this.onStart(this.data);
-    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
-    document.documentElement.classList.add('replaying');
+    this.playing = autoplay && !autoplayDelay;
+    this.setLoading(false);
     document.documentElement.classList.toggle(
       'replay-has-keyboard',
       this.data.events.some(
@@ -81,7 +136,6 @@ export class HomeReplay {
       `calc(8px + (100% - 16px) * ${this.presentation.introMs / this.presentation.duration})`;
     $('home-replay-start-marker').title =
       `Solve starts at ${formatTime(this.presentation.introMs)}`;
-    this.viewer = new PuzzleViewer($('home-replay-view'));
     this.palette = FACES.map((f) =>
       /^#[0-9a-f]{6}$/i.test(this.data.initial.colors?.[f.name])
         ? this.data.initial.colors[f.name]
@@ -89,21 +143,20 @@ export class HomeReplay {
     );
     this.pointer = new ReplayPointer($('home-replay-view'), this.data);
     this.keyboard = new ReplayKeyboard($('replay-keyboard'), this.data);
-    this.previousAspect = $('solve-panel').style.getPropertyValue('--keyboard-aspect');
-    $('solve-panel').style.setProperty(
-      '--keyboard-aspect',
-      String(this.keyboard.layout.width / this.keyboard.layout.height),
-    );
-    this.onLayout?.();
+    this.layoutKeyboard();
     this.render();
     this.viewer.resize();
     if (this.playing) {
       this.lastTick = performance.now();
       this.tick(++this.token);
+    } else if (autoplay) {
+      this.autoplayTimer = setTimeout(() => {
+        if (!document.hidden) $('home-replay-play').click();
+      }, autoplayDelay);
     }
   }
   render() {
-    if (!this.active) return;
+    if (!this.active || this.loading) return;
     const frame = this.presentation.frame(this.at);
     this.viewer.colors = frame.paused ? Array(8).fill('#888888') : this.palette;
     this.viewer.setFrame(this.data.size, frame.state, null, frame.motions, frame.view);
@@ -200,24 +253,30 @@ export class HomeReplay {
   }
   pause() {
     if (!this.active) return;
+    clearTimeout(this.autoplayTimer);
     this.playing = false;
     this.token++;
     this.render();
   }
-  stop() {
+  stop({ replacing = false } = {}) {
     if (!this.active) return;
+    clearTimeout(this.autoplayTimer);
     clearTimeout(this.flashTimer);
     this.hideMoveFlash();
     this.active = false;
     this.playing = false;
     this.token++;
-    this.pointer.dispose();
+    this.pointer?.dispose();
+    this.pointer = null;
     this.viewer.dispose();
     this.viewer = null;
+    this.keyboard = null;
+    this.sharedData = null;
+    this.setLoading(false);
     $('replay-keyboard').replaceChildren();
     $('solve-panel').style.setProperty('--keyboard-aspect', this.previousAspect);
     document.documentElement.classList.remove('replaying', 'replay-has-keyboard');
     this.onLayout?.();
-    this.onExit();
+    if (!replacing) this.onExit();
   }
 }
