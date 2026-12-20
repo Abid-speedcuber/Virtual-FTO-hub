@@ -4,6 +4,7 @@ import { mountAvatarConnection } from './avatar-connection.js';
 import { ConnectionGrace, isConnectionError, CONNECTION_GRACE_MS } from './connection-grace.js';
 import { mountSubmissionNotifications } from './submission-notifications.js';
 import { mountOnlineNotices } from './online-notices.js';
+import { shortLinkURL } from './share-links.js';
 // Network eligibility is separate from local PBs. Reloads/account/long offline gaps
 // break average sequences. Only submit() sends a PB to the review queue.
 export const eligibleCandidate = (row) =>
@@ -38,7 +39,7 @@ export class OnlineAttempts {
         this.invalidate();
         for (const a of this.outstanding) if (!a.finished || a.interruptedAtFinish) a.valid = false;
         this.status(
-          'Connection lost for 15 seconds. This solve is ineligible and leaderboard averages will start a new sequence.',
+          'Connection lost for 15 seconds. This solve is ineligible for the leaderboard.',
         );
       },
     });
@@ -68,9 +69,7 @@ export class OnlineAttempts {
   replaceResults(result) {
     if (result.candidates?.length && !Array.isArray(result.ineligible)) {
       this.clearResults();
-      this.status(
-        'Current-result submissions need the backend update. Your local times are saved.',
-      );
+      this.status('Leaderboard submissions are unavailable.');
       return false;
     }
     this.candidateRevision++;
@@ -133,10 +132,7 @@ export class OnlineAttempts {
   }
   offline() {
     this.connection.offline();
-    if (!this.connection.expired)
-      this.status(
-        'Connection interrupted · reconnect within 15 seconds. The timer is still running.',
-      );
+    if (!this.connection.expired) this.status('Connection interrupted · 15 seconds to reconnect.');
   }
   onlineAgain() {
     const interrupted = this.connection.since !== null,
@@ -297,7 +293,7 @@ export class OnlineAttempts {
               ? 'Your PB solve is invalid for the leaderboard because it used undo. '
               : '') +
               (String(error.message).includes('record_online_attempt')
-                ? 'Leaderboard submissions are unavailable until the backend update is applied. Your time is saved on this device.'
+                ? 'Leaderboard submissions are unavailable.'
                 : 'Online result could not be recorded: ' + error.message),
           );
       })
@@ -325,9 +321,7 @@ export class OnlineAttempts {
       );
       if (owner !== this.getProfile()?.id) return;
       if (!this.replaceResults(result)) return result;
-      this.status(
-        'Skipped scramble counts as DNF in leaderboard averages. Your local times are unchanged.',
-      );
+      this.status('Skipped scramble counts as DNF in leaderboard averages.');
     });
     this.queue = task.catch((_error) => {
       this.sequence = this.id();
@@ -356,9 +350,7 @@ export class OnlineAttempts {
         String(error.message).includes('my_leaderboard_results')
       ) {
         this.clearResults();
-        this.status(
-          'Current-result submissions need the backend update. Your local times are saved.',
-        );
+        this.status('Leaderboard submissions are unavailable.');
       }
     }
   }
@@ -398,6 +390,10 @@ export class OnlineAttempts {
   }
 }
 
+let puzzleSize = 3;
+export function setNetworkPuzzleSize(size) {
+  puzzleSize = size;
+}
 let account = null,
   avatarConnection = null,
   connectionRecovery = null;
@@ -411,7 +407,7 @@ export const network = new OnlineAttempts({
   getProfile: () => account?.profile,
   status: (text) => {
     const host = document.getElementById('leaderboard-status');
-    if (host) host.textContent = text;
+    if (host) host.textContent = puzzleSize === 3 ? text : '';
   },
   onCandidates: (rows) =>
     document.dispatchEvent(new CustomEvent('ftoers-online-pbs', { detail: rows })),
@@ -485,7 +481,7 @@ export async function createShortLink(recording) {
   }
   if (!navigator.onLine) throw Error('Connect to the internet to create a temporary link.');
   const code = await account.rpc('create_short_link', { replay: recording });
-  return 'https://ftoers.web.app/virtual/#short=' + code;
+  return shortLinkURL(code);
 }
 export async function getCloudRecording(kind, value) {
   if (!account) {

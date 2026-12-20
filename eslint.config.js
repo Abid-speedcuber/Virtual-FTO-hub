@@ -18,6 +18,7 @@ export default [
     languageOptions: { globals: { ...globals.browser, ...globals.worker } },
   },
   { files: ['*.{js,mjs}'], languageOptions: { globals: globals.node } },
+  { files: ['workers/**/*.js'], languageOptions: { globals: globals.worker } },
   // Browser callbacks in these Node programs also reference DOM globals.
   {
     files: ['tests/**/*.{js,mjs}', 'scripts/**/*.mjs'],

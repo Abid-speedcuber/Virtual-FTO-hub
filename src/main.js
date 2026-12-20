@@ -1,8 +1,16 @@
+import { createProgress, validateProgress } from './solve-progress.js';
 import { SolveStorage, LEGACY_KEY, recoverLegacy } from './solve-storage.js';
 import { renderTimeHistory } from './time-history-ui.js';
 import { LeaderboardRecovery } from './leaderboard-recovery.js';
 import { SolveReview } from './solve-review.js';
-import { network, currentSolver, initNetwork, networkRPC, accountIsAdmin } from './network.js';
+import {
+  network,
+  currentSolver,
+  initNetwork,
+  networkRPC,
+  accountIsAdmin,
+  setNetworkPuzzleSize,
+} from './network.js';
 import { rotationPairForMove } from './rotation-actions.js';
 import { AverageRecordingUI } from './recording-average-ui.js';
 import { StatisticsUI } from './statistics-ui.js';
@@ -267,14 +275,14 @@ function clearKeyboardBuffer() {
   clearTimeout(keyboardBufferTimer);
   keyboardBufferTimer = null;
   keyboardBufferUntil = 0;
-  $('input-buffer-status').hidden = true;
+  document.documentElement.classList.remove('keyboard-buffered');
 }
 function startKeyboardBuffer() {
   clearKeyboardBuffer();
   if (!$('auto-next-solve').checked || bufferTime === 0) return;
   keyboardBufferUntil = performance.now() + bufferTime * 1000;
   keyboard?.clear({ selection: true });
-  $('input-buffer-status').hidden = false;
+  document.documentElement.classList.add('keyboard-buffered');
   keyboardBufferTimer = setTimeout(clearKeyboardBuffer, bufferTime * 1000);
 }
 function renderBufferSettings() {
@@ -635,7 +643,7 @@ function renderTimes() {
 
 function renderMobileControls(status) {
   const compact = document.documentElement.classList.contains('compact-ui'),
-    layout = compact ? 'compact' : 'desktop';
+    layout = `${compact ? 'compact' : 'desktop'}:${size}`;
   if (
     $('mobile-controls').dataset.status === status &&
     $('mobile-controls').dataset.layout === layout
@@ -723,6 +731,9 @@ function renderTimer() {
   $('pause').hidden = !['running', 'paused'].includes(status);
   $('pause').textContent = manualPaused ? 'Resume' : 'Pause';
   $('pause-message').hidden = !manualPaused;
+  for (const id of ['export-solve-progress', 'mobile-export-solve-progress'])
+    $(id).hidden = size <= 3 || !manualPaused || replayActive;
+  $('mobile-export-solve-progress').style.order = '1';
   document.querySelector('.timer-panel').dataset.status = status;
   renderTimes();
   keyboard?.render();
@@ -1397,8 +1408,11 @@ for (let value = 2; value <= 20; value++) {
   $('puzzle-choices').append(button);
 }
 function renderSize() {
+  setNetworkPuzzleSize(size);
   for (const button of $('puzzle-choices').children)
     button.setAttribute('aria-pressed', String(Number(button.dataset.size) === size));
+  $('online-pb-notices').hidden = size !== 3;
+  $('leaderboard-status').textContent = '';
   $('puzzles').title = `Choose puzzle · ${puzzleName(size)}`;
   $('puzzles').querySelector('.puzzle-button-name').textContent = puzzleName(size);
   keyboard?.render();
@@ -2159,6 +2173,115 @@ $('storage-recovery-reload').onclick = () => location.reload();
 $('storage-recovery-dismiss').onclick = () => {
   $('storage-recovery').hidden = true;
 };
+for (const id of ['export-solve-progress', 'mobile-export-solve-progress']) {
+  $(id).innerHTML = icon('download');
+  $(id).onclick = () => {
+    if (size <= 3 || !manualPaused || replayActive) return;
+    snapActive();
+    while (queue.length) {
+      const action = queue.shift(),
+        move = actionMove(action);
+      if (move) commitAction(action, move);
+    }
+    build();
+    update();
+    if (session.status !== 'paused') return;
+    try {
+      downloadJSON(
+        createProgress(size, currentSolve(), pointerMode),
+        `fto-${size}x${size}-progress.json`,
+      );
+    } catch (error) {
+      $('user-data-message').textContent = error.message;
+    }
+  };
+}
+$('open-progress-import').onclick = () => {
+  $('progress-import-message').textContent = '';
+  $('progress-import-dialog').showModal();
+};
+$('close-progress-import').onclick = () => $('progress-import-dialog').close();
+$('choose-progress-file').onclick = () => $('import-solve-progress').click();
+let progressImportBusy = false;
+$('import-solve-progress').onchange = async (event) => {
+  const file = event.target.files[0];
+  if (!file || progressImportBusy || detectClearedSolve()) return;
+  progressImportBusy = true;
+  $('choose-progress-file').disabled = true;
+  try {
+    if (file.size > 64 * 1024 * 1024) throw Error('Progress files must be smaller than 64 MB.');
+    const data = validateProgress(JSON.parse(await file.text()));
+    const target =
+      data.size !== size && persistence.available ? await persistence.readSize(data.size) : null;
+    if (
+      (['running', 'paused', 'ready', 'scrambling'].includes(session.status) ||
+        ['running', 'paused'].includes(target?.timer?.status)) &&
+      !(await confirmPaused(
+        `Import this ${data.size}×${data.size} solve? Your current solve will be replaced.`,
+        'Import progress',
+        'Replace current solve?',
+      ))
+    )
+      return;
+    if (data.size !== size) await selectSize(data.size);
+    if (size !== data.size) throw Error('Could not open the saved puzzle.');
+    if (detectClearedSolve()) throw Error('Reload before importing progress.');
+    const previousTimer = session.serialize(),
+      previousRecordings = recorder.serialize();
+    network.invalidate();
+    network.attempt = null;
+    cancelScrambleRequest();
+    clearKeyboardBuffer();
+    controls.cancelAll();
+    keyboard.clear({ selection: true });
+    queue = [];
+    active = null;
+    viewTween = null;
+    pacing.reset();
+    history = structuredClone(data.solve.history);
+    redo = structuredClone(data.solve.redo);
+    undoFloor = data.solve.undoFloor;
+    solveEnd = null;
+    session = new SolveTimer({ ...previousTimer, ...data.solve.timer, times: previousTimer.times });
+    recorder = new SolveRecorder(
+      { ...previousRecordings, attempt: data.solve.recordings?.attempt ?? null },
+      () => Date.now(),
+      { elapsedMs: data.solve.timer.elapsedMs },
+    );
+    phaseTracker = new PhaseTracker(size, profileForSave(data.solve), data.solve.splits);
+    persistence.bind(size, { times: session.times, last: recorder.last, pb: recorder.pb });
+    manualPaused = true;
+    state = history.reduce(applyMove, solvedState(size));
+    if (data.solve.view) {
+      controls.rotation.fromArray(data.solve.view.rotation).normalize();
+      controls.radius = THREE.MathUtils.clamp(
+        data.solve.view.radius,
+        controls.minDistance,
+        controls.maxDistance,
+      );
+    }
+    if (['swipe', 'legacy'].includes(data.pointerMode)) pointerMode = data.pointerMode;
+    controls.update();
+    frame = currentFrame();
+    build();
+    renderPointerMode();
+    renderSize();
+    save();
+    await persistence.flush();
+    saveSettings();
+    $('progress-import-dialog').close();
+    $('settings-dialog').close();
+    update();
+    requestDraw();
+  } catch (error) {
+    $('progress-import-message').textContent =
+      error instanceof SyntaxError ? 'This file is not valid JSON.' : error.message;
+  } finally {
+    progressImportBusy = false;
+    $('choose-progress-file').disabled = false;
+    $('import-solve-progress').value = '';
+  }
+};
 $('export-user-data').onclick = async () => {
   $('export-user-data').disabled = true;
   $('user-data-message').textContent = 'Preparing complete backup…';
@@ -2169,7 +2292,7 @@ $('export-user-data').onclick = async () => {
     const data = await exportCompleteData();
     data.album = await album.export();
     downloadJSON(data, 'fto-user-data.json');
-    $('user-data-message').textContent = 'Backup downloaded, including your recording album.';
+    $('user-data-message').textContent = 'Backup downloaded.';
   } catch (error) {
     $('user-data-message').textContent = error.message;
   } finally {

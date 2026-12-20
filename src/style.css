@@ -1049,10 +1049,10 @@ main.solve-layout.panel-below {
 #buffer-time-setting:has(input:disabled) {
   opacity: 0.5;
 }
-#input-buffer-status {
-  color: var(--muted);
-  font-size: 11px;
+html.keyboard-buffered #keyboard-svg {
+  opacity: 0.65;
 }
+
 #settings-dialog .setting > span:first-child,
 #settings-dialog .setting > label {
   flex: 1;

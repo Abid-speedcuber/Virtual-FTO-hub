@@ -105,7 +105,7 @@ for (const seconds of [3, 5])
     const heldCode = await finishSolve(page, { holdLast: true });
     const before = await snapshot(page);
     expect(before.keyboardBufferRemainingMs).toBeGreaterThan(seconds * 1000 - 100);
-    await expect(page.locator('#input-buffer-status')).toBeVisible();
+    await expect(page.locator('#keyboard-svg')).toHaveCSS('opacity', '0.65');
     const other = heldCode === 'KeyJ' ? 'KeyF' : 'KeyJ';
     await page.keyboard.press(other);
     await page.keyboard.press('Digit2');
@@ -122,7 +122,7 @@ for (const seconds of [3, 5])
     await page.keyboard.press(other);
     expect((await snapshot(page)).history).toEqual(before.history);
     await page.clock.runFor(2);
-    await expect(page.locator('#input-buffer-status')).toBeHidden();
+    await expect(page.locator('#keyboard-svg')).toHaveCSS('opacity', '1');
     // Holding the previous solve's last key must not turn the new puzzle when
     // the buffer ends; release it before a fresh keypress can start the solve.
     await page.keyboard.down(heldCode);

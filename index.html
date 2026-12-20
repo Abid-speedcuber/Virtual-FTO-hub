@@ -152,6 +152,13 @@
             <button id="mobile-pause" aria-label="Pause" title="Pause"></button>
             <div id="mobile-timer" role="timer" aria-live="off">00:00</div>
             <button
+              id="mobile-export-solve-progress"
+              class="share-recording"
+              aria-label="Download solve progress"
+              title="Download progress"
+              hidden
+            ></button>
+            <button
               id="mobile-share-current"
               class="share-recording"
               aria-label="Share current solve recording"
@@ -190,6 +197,13 @@
                 <div class="timer-number">
                   <div id="timer-value" role="timer" aria-live="off">00:00</div>
                   <button
+                    id="export-solve-progress"
+                    class="share-recording"
+                    aria-label="Download solve progress"
+                    title="Download progress"
+                    hidden
+                  ></button>
+                  <button
                     id="share-current"
                     class="share-recording"
                     aria-label="Share current solve recording"
@@ -198,7 +212,6 @@
                   ></button>
                 </div>
                 <span id="timer-result"></span>
-                <span id="input-buffer-status" role="status" hidden>Keyboard buffer</span>
               </div>
               <dl class="timer-metrics">
                 <div>
@@ -230,7 +243,7 @@
               ><time id="replay-display-time" aria-label="Recorded solve time">0.00</time>
             </section>
             <p id="scramble-error" role="status" hidden>
-              Couldn’t generate a scramble. Your puzzle is unchanged. Please try again.
+              Couldn’t generate a scramble. Please try again.
             </p>
             <div class="time-columns">
               <section class="splits-panel" aria-label="Solve splits" tabindex="0">
@@ -400,7 +413,7 @@
           <p>
             Using Undo or pausing after the timer starts makes a single ineligible and counts as DNF
             in leaderboard averages. Automatic pauses, including leaving the tab or opening a dialog
-            during a solve, count too. Local times and recordings are kept.
+            during a solve, count too.
           </p>
           <p>
             ao5 and ao12 use consecutive attempts and trim the fastest and slowest result.
@@ -413,11 +426,8 @@
         <section>
           <h2>Connection and continuity</h2>
           <p>
-            The timer keeps running through brief connection interruptions. Detected interruptions
-            shorter than five seconds preserve eligibility; reaching five seconds makes the active
-            solve ineligible and starts a new average sequence. Signing out, reloading or switching
-            puzzle sizes also breaks the sequence. Offline historical times cannot be submitted as
-            online results.
+            Detected interruptions of 15 seconds or longer invalidate a 3×3 leaderboard solve.
+            Reloading, signing out, or changing puzzles starts a new average sequence.
           </p>
         </section>
         <section>
@@ -957,10 +967,7 @@
           <h2 id="settings-data-title">Your data</h2>
           <div class="settings-rows">
             <div class="settings-backup">
-              <p>
-                Move your entire setup to another browser or computer. Includes recordings, times,
-                PBs, splits, methods, bindings, colors and puzzle progress.
-              </p>
+              <p>Export a full backup of your FTO data.</p>
               <div class="settings-data-actions">
                 <button id="export-user-data">Export data as JSON</button
                 ><button
@@ -971,12 +978,34 @@
                   Import data as JSON
                 </button>
               </div>
+              <button
+                id="open-progress-import"
+                aria-haspopup="dialog"
+                aria-controls="progress-import-dialog"
+              >
+                Import solve progress
+              </button>
               <p id="user-data-message" role="status"></p>
             </div>
           </div>
         </section>
       </div>
       <span id="save-status" role="status" hidden></span>
+    </dialog>
+    <dialog id="progress-import-dialog" aria-labelledby="progress-import-title">
+      <div class="dialog-heading">
+        <h1 id="progress-import-title">Import solve progress</h1>
+        <button id="close-progress-import" aria-label="Close progress import">✕</button>
+      </div>
+      <p class="muted">Resume a saved 4×4 or larger FTO solve.</p>
+      <button id="choose-progress-file">Choose progress file</button>
+      <input
+        id="import-solve-progress"
+        type="file"
+        accept=".json,.txt,application/json,text/plain"
+        hidden
+      />
+      <p id="progress-import-message" role="status"></p>
     </dialog>
     <section id="storage-recovery" role="alert" hidden>
       <p id="storage-recovery-message"></p>

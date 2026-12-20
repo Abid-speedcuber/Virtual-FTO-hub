@@ -18,7 +18,7 @@ const validPointer = (e) =>
   [e.x, e.y].every(Number.isFinite) &&
   (e.pointerType === undefined || ['mouse', 'touch', 'pen', 'unknown'].includes(e.pointerType)) &&
   (e.pointerId === undefined || Number.isInteger(e.pointerId));
-const validMove = (m, size) =>
+export const validMove = (m, size) =>
   m &&
   FACES.some((f) => f.normal.every((v, i) => v === m.normal?.[i])) &&
   [1, -1].includes(m.dir) &&

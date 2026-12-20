@@ -1,5 +1,6 @@
 import { validateRecording, withoutInspection } from './solve-recording.js';
-export const SHARE_BASE = 'https://ftoers.web.app/virtual/';
+import { SHARE_BASE, previewLinkCode } from './share-links.js';
+export { SHARE_BASE };
 export const MAX_RECORDING_BYTES = 16 * 1024 * 1024;
 const encoder = new TextEncoder();
 function canonical(value) {
@@ -109,7 +110,10 @@ export async function parseRecordingText(text) {
   if (trimmed.startsWith('1.')) return decodeRecording(trimmed);
   let cloud;
   try {
-    cloud = new URLSearchParams(new URL(trimmed).hash.slice(1));
+    const url = new URL(trimmed);
+    cloud = new URLSearchParams(url.hash.slice(1));
+    const code = previewLinkCode(url);
+    if (code) cloud.set('short', code);
   } catch {
     // A pasted recording can be raw JSON or a payload rather than a URL.
   }

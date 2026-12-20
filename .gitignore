@@ -19,6 +19,7 @@ test-results/
 # Tool caches, coverage, and editor/OS leftovers
 coverage/
 .cache/
+.wrangler/
 .idea/
 .DS_Store
 Thumbs.db

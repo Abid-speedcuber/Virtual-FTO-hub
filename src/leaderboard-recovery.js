@@ -1,6 +1,7 @@
 import { validateRecording, recordingFrame } from './solve-recording.js';
 import { isSolved } from './puzzle.js';
 import { formatTime } from './solve-timer.js';
+import { previewLinkCode } from './share-links.js';
 export function recoverySource(text) {
   const value = text.trim();
   if (/^[a-f0-9]{32}$/i.test(value) || /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value))
@@ -12,7 +13,7 @@ export function recoverySource(text) {
     throw Error('Paste a temporary recording link or a single submission ID.');
   }
   const params = new URLSearchParams(url.hash.slice(1)),
-    source = params.get('short') ?? params.get('rank');
+    source = previewLinkCode(url) ?? params.get('short') ?? params.get('rank');
   if (
     source &&
     (/^[a-f0-9]{32}$/i.test(source) ||

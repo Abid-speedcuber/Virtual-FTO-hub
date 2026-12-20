@@ -239,7 +239,7 @@ test('old backend failures never fall back to an auto-submitting RPC', async () 
   network.start();
   await network.finish(replay);
   assert.deepEqual(calls, ['begin_attempt', 'record_online_attempt']);
-  assert.match(messages.at(-1), /unavailable.*backend update.*saved on this device/);
+  assert.match(messages.at(-1), /Leaderboard submissions are unavailable/);
 });
 test('account changes clear PB actions and ignore a stale candidate response', async () => {
   let profile = { id: 'first' },
@@ -704,7 +704,7 @@ test('older backends cannot revive a possibly stale submission offer', () => {
     candidates: [{ id: 'old', metric: 'ao5', ms: 31610, evidence_complete: true }],
   });
   assert.equal(s.network.candidates.size, 0);
-  assert.match(s.messages.at(-1), /backend update/);
+  assert.match(s.messages.at(-1), /Leaderboard submissions are unavailable/);
 });
 
 test('a current ineligibility explanation takes precedence over conflicting old candidate data', () => {
